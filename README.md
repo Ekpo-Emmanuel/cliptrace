@@ -170,7 +170,6 @@ The vector search is a brute-force scan, so its cost grows in proportion to the 
 
 Cliptrace handles text only: no images or files. The search model is English, and the app is Windows only and not yet code signed. These are the engineering issues I know about, with evidence in each:
 
-- [#5](https://github.com/Ekpo-Emmanuel/cliptrace/issues/5) Tagging a clip deletes its vector and the desktop app never recomputes it (bug)
 - [#6](https://github.com/Ekpo-Emmanuel/cliptrace/issues/6) Vector search reads every embedding and each clip's full text per query
 - [#7](https://github.com/Ekpo-Emmanuel/cliptrace/issues/7) Reuse one database connection instead of reopening it for every command
 - [#8](https://github.com/Ekpo-Emmanuel/cliptrace/issues/8) Deleting a clip rebuilds the whole full-text index and runs `VACUUM`
