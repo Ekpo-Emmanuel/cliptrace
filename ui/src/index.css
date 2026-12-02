@@ -1024,3 +1024,18 @@ input:focus-visible {
   outline: none;
   border-color: var(--accent);
 }
+
+/* One-time notice under the header, same family as the paused band but without the hatch. */
+.notice-band {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 8px 0;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}

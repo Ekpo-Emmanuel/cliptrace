@@ -67,6 +67,9 @@ fn main() {
 
     tauri::Builder::default()
         .setup(|app| {
+            // Must run before anything loads the config: it tells a new install from an upgrade
+            // by whether the config file already exists.
+            apply_autostart_default();
             let paused = Arc::new(AtomicBool::new(false));
             let keyword_only = Arc::new(AtomicBool::new(false));
             let skip_clipboard = Arc::new(AtomicBool::new(false));
@@ -462,6 +465,47 @@ fn notify_hotkey_failed(app: &AppHandle, hotkey: &str) {
     }
 }
 
+/// "Start with Windows" is on by default. Apply that once, so a later opt-out in Settings stays
+/// off. A new install (no config file yet) just gets it. An upgrade gets it too, plus a notice in
+/// the popup. Someone who already has the Run entry is left alone. Debug builds skip all of this
+/// so a dev run never puts a `target\debug` path into the user's Run key.
+fn apply_autostart_default() {
+    use cliptrace_core::DefaultAction;
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let Ok(paths) = cliptrace_core::Paths::resolve() else {
+        return;
+    };
+    let is_new_install = !paths.config_path.exists();
+    let Ok(mut config) = load_or_create(&paths) else {
+        return;
+    };
+    let action = cliptrace_core::plan_default(
+        config.autostart_initialized,
+        is_new_install,
+        cliptrace_core::is_autostart_enabled(),
+    );
+    match action {
+        DefaultAction::Skip => return,
+        DefaultAction::MarkDone => config.autostart = true,
+        DefaultAction::Enable { notice } => {
+            let Ok(exe) = std::env::current_exe() else {
+                return;
+            };
+            // Only record the default as applied when the registry write worked, so a failure
+            // retries at the next launch.
+            if cliptrace_core::set_autostart(true, &exe).is_err() {
+                return;
+            }
+            config.autostart = true;
+            config.autostart_notice_pending = notice;
+        }
+    }
+    config.autostart_initialized = true;
+    let _ = cliptrace_core::save(&paths, &config);
+}
+
 /// On the first launch after install the app would otherwise sit silently in the tray, so open
 /// the popup once; the UI shows the welcome screen while `welcome_seen` is false.
 fn open_welcome_on_first_run(app: AppHandle) {
@@ -835,6 +879,8 @@ struct SettingsDto {
     retention_days: u32,
     blocklist: Vec<String>,
     autostart: bool,
+    /// True once after an upgrade switched "start with Windows" on, until it is dismissed.
+    autostart_notice: bool,
     welcomed: bool,
     data_dir: String,
     version: String,
@@ -845,6 +891,7 @@ struct SettingsPatch {
     paused: Option<bool>,
     welcomed: Option<bool>,
     autostart: Option<bool>,
+    autostart_notice_dismissed: Option<bool>,
     secret_ttl_hours: Option<u32>,
     retention_days: Option<u32>,
     blocklist: Option<Vec<String>>,
@@ -859,6 +906,7 @@ fn settings_dto(state: &AppState, config: &cliptrace_core::Config, data_dir: &st
         retention_days: config.retention_days,
         blocklist: config.blocklist.clone(),
         autostart: cliptrace_core::is_autostart_enabled(),
+        autostart_notice: config.autostart_notice_pending,
         welcomed: config.welcome_seen,
         data_dir: data_dir.to_string_lossy().into_owned(),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -917,6 +965,11 @@ fn update_settings(
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         cliptrace_core::set_autostart(enabled, &exe).map_err(|e| e.to_string())?;
         config.autostart = enabled;
+        // Changing the setting means the user has seen it, so the notice is not needed.
+        config.autostart_notice_pending = false;
+    }
+    if patch.autostart_notice_dismissed == Some(true) {
+        config.autostart_notice_pending = false;
     }
     if let Some(done) = patch.welcomed {
         config.welcome_seen = done;
