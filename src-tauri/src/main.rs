@@ -24,6 +24,9 @@ use windows::core::PCWSTR;
 
 struct AppState {
     embedder: Mutex<Option<Embedder>>,
+    /// Background embedding worker. Shared with the capture thread so commands such as tagging
+    /// can queue a clip for a fresh vector. None when the data directory could not be resolved.
+    worker: Option<Arc<cliptrace_core::EmbedWorker>>,
     paused: Arc<AtomicBool>,
     keyword_only: Arc<AtomicBool>,
     skip_clipboard: Arc<AtomicBool>,
@@ -78,8 +81,11 @@ fn main() {
             let blocklist = Arc::new(RwLock::new(Vec::new()));
             let ttl_hours = Arc::new(AtomicU32::new(24));
             let retention_days = Arc::new(AtomicU32::new(90));
+            let worker = build_embed_worker();
+            spawn_embedding_backfill(worker.clone());
             spawn_backend(
                 app.handle().clone(),
+                worker.clone(),
                 paused.clone(),
                 skip_clipboard.clone(),
                 recent.clone(),
@@ -89,6 +95,7 @@ fn main() {
             );
             app.manage(AppState {
                 embedder: Mutex::new(None),
+                worker,
                 paused: paused.clone(),
                 keyword_only: keyword_only.clone(),
                 skip_clipboard: skip_clipboard.clone(),
@@ -186,6 +193,7 @@ fn acquire_singleton() -> bool {
 
 fn spawn_backend(
     app: AppHandle,
+    worker: Option<Arc<cliptrace_core::EmbedWorker>>,
     paused: Arc<AtomicBool>,
     skip_clipboard: Arc<AtomicBool>,
     recent: Arc<Mutex<Vec<ClipCard>>>,
@@ -198,6 +206,7 @@ fn spawn_backend(
         .spawn(move || {
             if let Err(err) = run_backend(
                 app,
+                worker,
                 paused,
                 skip_clipboard,
                 recent,
@@ -221,6 +230,7 @@ fn refresh_recent(store: &Store, recent: &Mutex<Vec<ClipCard>>) {
 
 fn run_backend(
     app: AppHandle,
+    worker: Option<Arc<cliptrace_core::EmbedWorker>>,
     paused: Arc<AtomicBool>,
     skip_clipboard: Arc<AtomicBool>,
     recent: Arc<Mutex<Vec<ClipCard>>>,
@@ -260,13 +270,6 @@ fn run_backend(
         }
     });
 
-    let dll = config.resolved_onnxruntime_path(&paths);
-    let worker = cliptrace_core::EmbedWorker::spawn(
-        paths.models_dir.clone(),
-        paths.db_path.clone(),
-        dll,
-    );
-
     let paused_for_capture = paused.clone();
     let recent_cache = recent.clone();
     run_listener(
@@ -295,9 +298,11 @@ fn run_backend(
                 Ok(UpsertOutcome::Inserted { id }) | Ok(UpsertOutcome::Duplicate { id, .. }) => {
                     refresh_recent(&store, &recent_cache);
                     let _ = app.emit("clips-changed", id);
-                    if store.has_embedding(id).ok() == Some(false) {
-                        if let Ok(search_text) = store.clip_search_text(id) {
-                            worker.submit(id, search_text);
+                    if let Some(worker) = &worker {
+                        if store.has_embedding(id).ok() == Some(false) {
+                            if let Ok(search_text) = store.clip_search_text(id) {
+                                worker.submit(id, search_text);
+                            }
                         }
                     }
                 }
@@ -311,6 +316,57 @@ fn run_backend(
         },
     )?;
     Ok(())
+}
+
+/// Start the background embedding worker. It loads the model on its first job.
+fn build_embed_worker() -> Option<Arc<cliptrace_core::EmbedWorker>> {
+    let paths = cliptrace_core::Paths::resolve().ok()?;
+    let config = load_or_create(&paths).ok()?;
+    let dll = config.resolved_onnxruntime_path(&paths);
+    Some(Arc::new(cliptrace_core::EmbedWorker::spawn(
+        paths.models_dir.clone(),
+        paths.db_path.clone(),
+        dll,
+    )))
+}
+
+/// Queue every clip that has no vector, such as one captured while the model was unavailable or
+/// one whose vector was dropped when its tags changed. Jobs go in small batches and wait for the
+/// worker to catch up, so a clip the user copies or tags meanwhile is not stuck behind thousands.
+fn spawn_embedding_backfill(worker: Option<Arc<cliptrace_core::EmbedWorker>>) {
+    let Some(worker) = worker else {
+        return;
+    };
+    std::thread::spawn(move || {
+        // Let the window and hotkey come up first.
+        std::thread::sleep(Duration::from_secs(5));
+        let Ok(paths) = cliptrace_core::Paths::resolve() else {
+            return;
+        };
+        let Ok(store) = Store::open(&paths.db_path) else {
+            return;
+        };
+        let Ok(missing) = store.clips_missing_embeddings() else {
+            return;
+        };
+        let batch = cliptrace_core::backfill_batch_size();
+        for (id, search_text) in missing {
+            while worker.queued() >= batch {
+                std::thread::sleep(cliptrace_core::backfill_sleep());
+            }
+            worker.submit(id, search_text);
+        }
+    });
+}
+
+/// Ask the worker for a fresh vector after a clip's text changed. Errors are ignored: the clip
+/// still has keyword search, and the next startup pass queues it again.
+fn requeue_embedding(state: &AppState, store: &Store, id: i64) {
+    if let Some(worker) = &state.worker {
+        if let Ok(search_text) = store.clip_search_text(id) {
+            worker.submit(id, search_text);
+        }
+    }
 }
 
 fn warmup_embedder(app: AppHandle) {
@@ -826,16 +882,19 @@ fn set_pinned(id: i64, pinned: bool) -> Result<ClipCard, String> {
 }
 
 #[tauri::command]
-fn add_tag(id: i64, tag: String) -> Result<ClipCard, String> {
+fn add_tag(id: i64, tag: String, state: tauri::State<AppState>) -> Result<ClipCard, String> {
     let store = open_store()?;
     store.tag_clip(id, &tag).map_err(|e| e.to_string())?;
+    // Tagging drops the clip's vector, so queue a new one that includes the tag.
+    requeue_embedding(&state, &store, id);
     one_card(&store, id)
 }
 
 #[tauri::command]
-fn remove_tag(id: i64, tag: String) -> Result<ClipCard, String> {
+fn remove_tag(id: i64, tag: String, state: tauri::State<AppState>) -> Result<ClipCard, String> {
     let store = open_store()?;
     store.untag_clip(id, &tag).map_err(|e| e.to_string())?;
+    requeue_embedding(&state, &store, id);
     one_card(&store, id)
 }
 

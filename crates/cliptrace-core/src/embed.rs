@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Duration;
@@ -122,12 +123,16 @@ pub struct EmbedJob {
 
 pub struct EmbedWorker {
     tx: Sender<EmbedJob>,
+    /// Jobs submitted and not yet picked up by the worker thread.
+    queued: Arc<AtomicUsize>,
 }
 
 impl EmbedWorker {
     /// Spawn a worker that loads the model on the first job, not at startup.
     pub fn spawn(cache_dir: PathBuf, db_path: PathBuf, onnx_dll: PathBuf) -> Self {
         let (job_tx, job_rx) = mpsc::channel::<EmbedJob>();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let queued_in_worker = queued.clone();
         let _ = thread::Builder::new()
             .name("cliptrace-embed".into())
             .spawn(move || {
@@ -140,6 +145,7 @@ impl EmbedWorker {
                 };
                 let mut embedder: Option<Embedder> = None;
                 while let Ok(job) = job_rx.recv() {
+                    queued_in_worker.fetch_sub(1, Ordering::SeqCst);
                     let text_len = job.search_text.len();
                     if embedder.is_none() {
                         match Embedder::load(&cache_dir, &onnx_dll) {
@@ -174,11 +180,19 @@ impl EmbedWorker {
                     }
                 }
             });
-        Self { tx: job_tx }
+        Self { tx: job_tx, queued }
+    }
+
+    /// How many jobs are waiting for the worker. A bulk caller can wait for this to drop so its
+    /// jobs do not queue ahead of a clip the user just tagged or copied.
+    pub fn queued(&self) -> usize {
+        self.queued.load(Ordering::SeqCst)
     }
 
     pub fn submit(&self, id: i64, search_text: String) {
+        self.queued.fetch_add(1, Ordering::SeqCst);
         if self.tx.send(EmbedJob { id, search_text }).is_err() {
+            self.queued.fetch_sub(1, Ordering::SeqCst);
             warn_once("embed worker is not running");
         }
     }

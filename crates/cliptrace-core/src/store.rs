@@ -1774,6 +1774,34 @@ VALUES ('abc', 1, 1, 1, 'other', 0, 'hello sample', 'hello sample', 'notepad.exe
     }
 
     #[test]
+    fn tagging_drops_the_vector_and_queues_the_clip_with_its_tags() {
+        let (dir, store) = temp_db();
+        let UpsertOutcome::Inserted { id } =
+            store.upsert_clip(&clip("quarterly budget notes"), 1_000, 24).unwrap()
+        else {
+            panic!("insert")
+        };
+        store.upsert_embedding(id, &axis(0)).unwrap();
+        assert!(store.has_embedding(id).unwrap());
+        store.tag_clip(id, "finance").unwrap();
+        // The old vector no longer matches the text, so it is gone ...
+        assert!(!store.has_embedding(id).unwrap());
+        // ... and the clip is listed for a new one, whose text includes the tag.
+        let missing = store.clips_missing_embeddings().unwrap();
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].0, id);
+        assert!(missing[0].1.contains("finance"));
+        assert_eq!(store.clip_search_text(id).unwrap(), missing[0].1);
+        // Untagging does the same, and the text no longer has the tag.
+        store.upsert_embedding(id, &axis(0)).unwrap();
+        store.untag_clip(id, "finance").unwrap();
+        let missing = store.clips_missing_embeddings().unwrap();
+        assert_eq!(missing.len(), 1);
+        assert!(!missing[0].1.contains("finance"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn mark_secret_and_delete_wipe_plaintext_bytes() {
         let (dir, store) = temp_db();
         let key = "hunter2";

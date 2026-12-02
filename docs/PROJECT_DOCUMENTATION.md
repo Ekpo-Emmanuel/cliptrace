@@ -467,7 +467,7 @@ All commands are registered in `invoke_handler`. They return `Result<T, String>`
 | `list_recent`, `search_clips` | | `BrowsePayload` | Thin wrappers around `browse_clips`. **The UI does not call them** (only `browse_clips`). |
 | `list_tags` | none | `Vec<{name, count}>` | Tag usage counts, most used first. |
 | `set_pinned` | `id, pinned` | `ClipCard` | `pin_clip` or `unpin_clip`. Pinning a secret removes its expiry; unpinning restores the TTL. Errors if the clip does not exist. |
-| `add_tag`, `remove_tag` | `id, tag` | `ClipCard` | Tag rules in `tags::normalize_tag`; at most 10 tags per clip. Removing a clip's last use of a tag deletes the tag. Both delete the clip's stored vector so a new one can be computed with the new tags. **Known gap:** the desktop app only queues an embedding when a clip is captured (insert or duplicate copy), and it has no startup backfill. A tagged clip therefore has no vector (keyword search still finds it, through `tags_text`) until it is copied again or `cliptrace backfill` is run from the CLI. |
+| `add_tag`, `remove_tag` | `id, tag` | `ClipCard` | Tag rules in `tags::normalize_tag`; at most 10 tags per clip. Removing a clip's last use of a tag deletes the tag. Both delete the clip's stored vector and then queue a new one on the embedding worker, so the vector includes the new tags. |
 | `mark_clip_secret` | `id` | `ClipCard` | One-way: encrypts with DPAPI, nulls the plaintext, rebuilds FTS, checkpoints, vacuums. Errors if it is already a secret. |
 | `delete_clip` | `id` | none | Removes the pending-delete mark, deletes the row, refreshes the cache. |
 | `stage_delete`, `unstage_delete` | `id` | none | Add or remove an id in `pending_deletes`. |
@@ -502,7 +502,7 @@ fn open_store() -> Result<Store, String> {
 - **Middleware / authentication / authorization:** none. **Not implemented**, because there is no network surface. The trust boundary is the Windows user account (section 7).
 - **Rate limiting:** none. **Not implemented.** Search is debounced by the UI (150 ms).
 - **File uploads:** none.
-- **Background jobs:** the hourly purge, the embedding worker, and the delayed model warm-up (above). The CLI also has `backfill`, which embeds clips that have no vector, in batches of 8 with an 80 ms pause (`backfill_batch_size`, `backfill_sleep`).
+- **Background jobs:** the hourly purge, the embedding worker, and the delayed model warm-up (above). At startup the app also queues every clip that has no vector, in batches of 8 that wait for the worker to catch up, so a clip copied or tagged meanwhile is not stuck behind them. The CLI has `backfill`, which embeds clips that have no vector, in batches of 8 with an 80 ms pause (`backfill_batch_size`, `backfill_sleep`).
 
 ### The capture pipeline in detail (`capture.rs`)
 
@@ -1023,7 +1023,7 @@ Each item names where it lives so you can verify it. They are real findings from
 
 | # | Weakness | Evidence | Impact | Sure? |
 |---|---|---|---|---|
-| 1 | **Tagging deletes a clip's vector and the desktop app never recomputes it.** Embeddings are queued only at capture time. There is no startup backfill. | `tag_clip` and `untag_clip` call `delete_embedding`; the only `worker.submit` in `src-tauri/src/main.rs` is in the capture callback. | Tagged clips lose meaning-based search until copied again or `cliptrace backfill` runs. Keyword search still finds them through `tags_text`. | High |
+| 1 | **Tagging deleted a clip's vector and the desktop app never recomputed it (fixed).** The app now queues a new vector after a tag change and backfills clips with no vector at startup. | `tag_clip` and `untag_clip` call `delete_embedding`; the only `worker.submit` in `src-tauri/src/main.rs` is in the capture callback. | Tagged clips lose meaning-based search until copied again or `cliptrace backfill` runs. Keyword search still finds them through `tags_text`. | High |
 | 2 | **Vector search reads everything per query.** `list_embeddings_scoped` selects every vector in range **and each clip's full `content`**, then scores in Rust. | `store.rs` `list_embeddings_scoped`, `search_vector_scoped`; measured with `examples/bench_search.rs` | Time and memory grow linearly with history; wasteful full-text reads. Measured hybrid search: about 0.2 s at 10,000 clips, 1.8 to 3.6 s at 100,000. | High (measured) |
 | 3 | **A new database connection per command, with migrations and trigger re-creation every time.** | `open_store`, `Store::open` -> `migrate_pins_and_tags` -> `ensure_fts_triggers_v2` | Extra work on every IPC call; DDL on a hot path. | High |
 | 4 | **Deletes and secret conversion are expensive.** `delete_clip` and `mark_secret` rebuild the whole FTS index and `VACUUM`. `deletePicked` in the UI calls `delete_clip` once per clip. | `store.rs` `delete_clip`, `mark_secret`, `useClipActions.deletePicked` | Deleting many clips from a large database can take a long time. | High |
