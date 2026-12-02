@@ -1098,9 +1098,12 @@ fn browse_clause(filter: &BrowseFilter) -> String {
         extra.push_str(" AND c.pinned_at IS NOT NULL");
     }
     for _ in &filter.tags {
+        // Whole-word match, so `work` finds `work` and `team work` but not `homework`. Padding
+        // both sides with spaces makes `instr` match only at word boundaries. Case-insensitive.
         extra.push_str(
             " AND EXISTS (SELECT 1 FROM clip_tags ct JOIN tags t ON t.id = ct.tag_id \
-             WHERE ct.clip_id = c.id AND t.name LIKE '%' || ? || '%' COLLATE NOCASE)",
+             WHERE ct.clip_id = c.id \
+             AND instr(' ' || lower(t.name) || ' ', ' ' || lower(?) || ' ') > 0)",
         );
     }
     extra
@@ -1723,6 +1726,50 @@ VALUES ('abc', 1, 1, 1, 'other', 0, 'hello sample', 'hello sample', 'notepad.exe
         assert_eq!(hits[0].id, id);
         let none = store.search_keyword("hunter2", 5, None).unwrap();
         assert!(none.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn tagged_ids(store: &Store, tag: &str) -> Vec<i64> {
+        let filter = BrowseFilter {
+            pinned_only: false,
+            tags: vec![tag.to_string()],
+        };
+        let mut ids: Vec<i64> = store
+            .list_recent(0, 50, &filter)
+            .unwrap()
+            .iter()
+            .map(|hit| hit.id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    #[test]
+    fn tag_filter_matches_whole_words_not_substrings() {
+        let (dir, store) = temp_db();
+        let mut ids = Vec::new();
+        for (text, tag) in [
+            ("first clip body", "work"),
+            ("second clip body", "homework"),
+            ("third clip body", "RBC app"),
+            ("fourth clip body", "Work"),
+        ] {
+            let UpsertOutcome::Inserted { id } = store.upsert_clip(&clip(text), 1_000, 24).unwrap()
+            else {
+                panic!("insert")
+            };
+            store.tag_clip(id, tag).unwrap();
+            ids.push(id);
+        }
+        // `work` finds `work` and `Work` (case-insensitive) but not `homework`.
+        assert_eq!(tagged_ids(&store, "work"), vec![ids[0], ids[3]]);
+        assert_eq!(tagged_ids(&store, "WORK"), vec![ids[0], ids[3]]);
+        // A partial word finds nothing.
+        assert!(tagged_ids(&store, "ork").is_empty());
+        // `#rbc` still finds the multi-word tag `RBC app`, since the search box only
+        // reads one word after the `#`.
+        assert_eq!(tagged_ids(&store, "rbc"), vec![ids[2]]);
+        assert_eq!(tagged_ids(&store, "RBC app"), vec![ids[2]]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

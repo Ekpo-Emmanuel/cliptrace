@@ -177,7 +177,6 @@ Cliptrace handles text only: no images or files. The search model is English, an
 - [#9](https://github.com/Ekpo-Emmanuel/cliptrace/issues/9) The code assumes WAL mode but never enables it
 - [#10](https://github.com/Ekpo-Emmanuel/cliptrace/issues/10) Add UI tests
 - [#11](https://github.com/Ekpo-Emmanuel/cliptrace/issues/11) An unsalted SHA-256 of the text is stored, including for secrets
-- [#12](https://github.com/Ekpo-Emmanuel/cliptrace/issues/12) The `#tag` filter matches by substring (bug)
 
 ## Build from source
 
