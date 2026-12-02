@@ -6,6 +6,7 @@ import { KeywordNote } from "./components/KeywordNote";
 import { Overlays } from "./components/Overlays";
 import { PopupFrame } from "./components/PopupFrame";
 import { SearchHeader } from "./components/SearchHeader";
+import { StartupNotice } from "./components/StartupNotice";
 import { ToastStack } from "./components/ToastStack";
 import { useApi } from "./hooks/useApi";
 import { useClipActions } from "./hooks/useClipActions";
@@ -13,6 +14,7 @@ import { useClipSearch } from "./hooks/useClipSearch";
 import { useClips } from "./hooks/useClips";
 import { usePopupLifecycle } from "./hooks/usePopupLifecycle";
 import { useShortcuts } from "./hooks/useShortcuts";
+import { useStartupNotice } from "./hooks/useStartupNotice";
 import { useTheme } from "./hooks/useTheme";
 import { useToasts } from "./hooks/useToasts";
 import { useWelcome } from "./hooks/useWelcome";
@@ -32,6 +34,7 @@ export default function App() {
   const search = useClipSearch(clips);
   const actions = useClipActions({ api, clips, toasts });
   const welcome = useWelcome(api, toasts);
+  const startupNotice = useStartupNotice(api);
 
   function toggleMode() {
     const next = !compact;
@@ -92,6 +95,9 @@ export default function App() {
         onClearPicks={clips.clearPicks}
         onDeletePicked={actions.deletePicked}
       />
+      {startupNotice.open ? (
+        <StartupNotice onDismiss={startupNotice.dismiss} />
+      ) : null}
       <div className="relative mt-space-xs min-h-0 flex-1 overflow-hidden">
         <ClipBrowser
           cards={clips.cards}

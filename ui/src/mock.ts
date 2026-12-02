@@ -260,6 +260,8 @@ export function createMockApi(): CliptraceApi {
     retention_days: 90,
     blocklist: ["keepass.exe", "1password.exe"],
     autostart: false,
+    // Browser dev: open /?upgrade to preview the one-time startup notice.
+    autostart_notice: new URLSearchParams(window.location.search).has("upgrade"),
     // Browser dev: open /?welcome to preview the first-run screen.
     welcomed: !new URLSearchParams(window.location.search).has("welcome"),
     data_dir: "C:\Users\you\AppData\Local\Cliptrace",
@@ -367,6 +369,9 @@ export function createMockApi(): CliptraceApi {
     },
     async updateSettings(patch) {
       settings = { ...settings, ...patch };
+      if (patch.autostart_notice_dismissed || patch.autostart !== undefined) {
+        settings.autostart_notice = false;
+      }
       return { ...settings, blocklist: [...settings.blocklist] };
     },
     async stageDelete(_id) {

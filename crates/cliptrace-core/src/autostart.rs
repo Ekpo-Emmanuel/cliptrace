@@ -19,6 +19,35 @@ pub enum AutostartError {
     Path,
 }
 
+/// What to do about the "start with Windows" default at launch.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DefaultAction {
+    /// The default was already applied, or must not be, so leave everything alone.
+    Skip,
+    /// Record the default as applied without touching the registry.
+    MarkDone,
+    /// Register the Run entry. `notice` asks the popup to tell the user, for an upgrade.
+    Enable { notice: bool },
+}
+
+/// Decide the one-time default. Pure so it can be tested without the registry.
+pub fn plan_default(
+    already_initialized: bool,
+    is_new_install: bool,
+    registry_enabled: bool,
+) -> DefaultAction {
+    if already_initialized {
+        DefaultAction::Skip
+    } else if registry_enabled {
+        // The user already turned it on, so there is nothing to switch on or explain.
+        DefaultAction::MarkDone
+    } else {
+        DefaultAction::Enable {
+            notice: !is_new_install,
+        }
+    }
+}
+
 pub fn set_autostart(enabled: bool, exe: &Path) -> Result<(), AutostartError> {
     let mut key = HKEY::default();
     // Safety: RUN_KEY is a static UTF-16 string; key out-pointer is valid.
@@ -47,6 +76,10 @@ pub fn set_autostart(enabled: bool, exe: &Path) -> Result<(), AutostartError> {
             Ok(())
         }
     };
+    // Safety: key was opened above and is closed exactly once.
+    unsafe {
+        let _ = RegCloseKey(key);
+    }
     result
 }
 
@@ -76,4 +109,37 @@ pub fn is_autostart_enabled() -> bool {
         let _ = RegCloseKey(key);
     }
     found.is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn applied_default_is_never_applied_again() {
+        assert_eq!(plan_default(true, false, false), DefaultAction::Skip);
+        assert_eq!(plan_default(true, true, false), DefaultAction::Skip);
+    }
+
+    #[test]
+    fn new_install_turns_it_on_without_a_notice() {
+        assert_eq!(
+            plan_default(false, true, false),
+            DefaultAction::Enable { notice: false }
+        );
+    }
+
+    #[test]
+    fn upgrade_turns_it_on_with_a_notice() {
+        assert_eq!(
+            plan_default(false, false, false),
+            DefaultAction::Enable { notice: true }
+        );
+    }
+
+    #[test]
+    fn existing_run_entry_is_left_alone() {
+        assert_eq!(plan_default(false, false, true), DefaultAction::MarkDone);
+        assert_eq!(plan_default(false, true, true), DefaultAction::MarkDone);
+    }
 }

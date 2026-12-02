@@ -33,6 +33,14 @@ pub struct Config {
     /// Launch at Windows sign-in (HKCU Run). Mirrors the registry value we set.
     #[serde(default)]
     pub autostart: bool,
+    /// Whether the app has applied its "start with Windows" default once. Without this a user who
+    /// turns the setting off would have it switched back on at the next launch.
+    #[serde(default)]
+    pub autostart_initialized: bool,
+    /// Set when an upgrade switched "start with Windows" on, until the user has seen the notice
+    /// in the popup or touched the setting.
+    #[serde(default)]
+    pub autostart_notice_pending: bool,
     /// Whether the welcome screen has been dismissed. A config file without this key, such as
     /// one from before the welcome screen existed, has not seen it yet, so an upgrading user
     /// sees it once too. The key was `welcomed` in 0.4.0, which defaulted to true for old files
@@ -62,6 +70,8 @@ impl Default for Config {
             onnxruntime_path: String::new(),
             hotkey: default_hotkey(),
             autostart: false,
+            autostart_initialized: false,
+            autostart_notice_pending: false,
             welcome_seen: false,
         }
     }
@@ -163,6 +173,12 @@ mod tests {
     fn paths_in(name: &str) -> Paths {
         let dir = std::env::temp_dir().join(format!("cliptrace-cfg-{name}-{}", std::process::id()));
         Paths::from_data_dir(dir)
+    }
+
+    #[test]
+    fn a_config_from_before_autostart_defaults_has_not_applied_the_default() {
+        let config: Config = toml::from_str("autostart = false\n").unwrap();
+        assert!(!config.autostart_initialized);
     }
 
     #[test]

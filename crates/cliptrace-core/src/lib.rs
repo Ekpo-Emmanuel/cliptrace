@@ -13,7 +13,9 @@ pub mod timeparse;
 #[cfg(feature = "embeddings")]
 pub mod embed;
 
-pub use autostart::{AutostartError, is_autostart_enabled, set_autostart};
+pub use autostart::{
+    AutostartError, DefaultAction, is_autostart_enabled, plan_default, set_autostart,
+};
 pub use capture::{CaptureConfig, CaptureError, ClipEvent, run_listener, set_clipboard_text};
 pub use hybrid::{HybridOutcome, hybrid_search};
 pub use config::{Config, ConfigError, Paths, load_or_create, save};

@@ -183,6 +183,9 @@ Avoid pills and large radii. The look is machined, not soft.
 - At the top of the history list (full view) or under the header (quick paste). Accent 45% border with an accent hatch. Pause bars · "Capture paused" + mono "since 04:31 · copies aren't saved" · **Resume**.
 - Header extras: "trace" in the wordmark dims to `--faint`, and an accent "❚❚ paused" tag appears. The top of the spine turns dashed.
 
+### Notice band
+- A one-time note under the header, in the paused band's family without the hatch: accent 45% border, accent 8% fill, radius `r-md`, mono 10.5. Bold sentence in `--text`, plain follow-up in `--muted`, × to dismiss. Used once after an upgrade turns on "Start with Windows". `role="status"`.
+
 ### Empty states
 - They use the same frame and header, so the spine always stays visible. The visual tells the story: a waiting node, empty diamond slots, or a cut trace.
 - Headline (Display M) → explanation → ruled list of steps or tips with key caps → one action.

@@ -139,12 +139,15 @@ export type Settings = {
   retention_days: number;
   blocklist: string[];
   autostart: boolean;
+  autostart_notice: boolean;
   welcomed: boolean;
   data_dir: string;
   version: string;
 };
 
-export type SettingsPatch = Partial<
+export type SettingsPatch = {
+  autostart_notice_dismissed?: boolean;
+} & Partial<
   Pick<
     Settings,
     | "paused"
