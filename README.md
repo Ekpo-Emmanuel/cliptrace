@@ -239,7 +239,7 @@ Run it with no arguments to see all commands, including `pin`, `tag`, `copy`, `p
 - `src-tauri`: the tray, hotkey, popup window and Tauri commands.
 - `ui/`: the React, TypeScript and Tailwind interface.
 - `design/v2/`: the design reference and screens.
-- `landing/`: the landing page, a static site deployed on Vercel with the project's root directory set to `landing`.
+- The landing page lives in a separate repo, [cliptrace-web](https://github.com/Ekpo-Emmanuel/cliptrace-web).
 - `docs/`: [PROJECT_DOCUMENTATION.md](docs/PROJECT_DOCUMENTATION.md), the code signing plan, and README images.
 - `branding/`: the logo and the script that renders the app icons.
 - `.github/workflows/`: `ci.yml` (tests and UI build on every pull request) and `release.yml` (manual release build, prepared for code signing).
