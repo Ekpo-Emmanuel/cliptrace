@@ -1035,7 +1035,7 @@ Each item names where it lives so you can verify it. They are real findings from
 | 10 | **Unsalted SHA-256 of plaintext stored for secrets.** | `clip_hash`, `insert_secret` | Guessable secrets can be confirmed from the database. | High |
 | 11 | **Heuristic secret detection.** A clip with a matching prefix becomes a secret entirely; weak passwords are not detected. | `secrets.rs` | False positives and negatives. | High |
 | 12 | **De-duplication keeps the first source app and title.** | `upsert_clip` duplicate branch | Provenance of later copies is lost. | High |
-| 13 | **`#tag` filter is a substring match.** | `browse_clause` (`LIKE '%' || ? || '%'`) | `#work` also matches `homework`. | High |
+| 13 | **`#tag` filter was a substring match (fixed).** It now matches whole words, so `#work` no longer matches `homework`. | `browse_clause` | None. | High |
 | 14 | **Hotkey keys limited to single characters; no UI to change it.** | `parse_hotkey` (`one.len() == 1`) | No function keys; config file edit only. | High |
 | 15 | **No log file, and stderr is invisible in release builds.** | `windows_subsystem = "windows"`, `eprintln!` | Hard to diagnose problems on a user's PC. | High |
 | 16 | **Registry key handle not closed in `set_autostart`.** | `autostart.rs` | A small handle leak per call. | Medium (I saw no `RegCloseKey` in that function) |
