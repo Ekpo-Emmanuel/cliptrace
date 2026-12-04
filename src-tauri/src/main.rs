@@ -611,7 +611,10 @@ fn show_popup(app: &AppHandle) {
         // Hotkey threads are not allowed to steal foreground without this.
         // ASFW_ANY (u32::MAX) is the documented wildcard process id.
         let _ = unsafe { AllowSetForegroundWindow(u32::MAX) };
-        let _ = win.center();
+        // A popup that is already on screen stays where it is.
+        if !win.is_visible().unwrap_or(false) {
+            place_popup(&win);
+        }
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
@@ -645,7 +648,64 @@ fn ensure_popup_focus(app: &AppHandle, win: tauri::WebviewWindow) {
 fn hide_popup_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("popup") {
         let _ = win.eval("window.cliptraceOnHide && window.cliptraceOnHide()");
+        save_popup_position(&win);
         let _ = win.hide();
+    }
+}
+
+fn monitor_areas(win: &tauri::WebviewWindow) -> Vec<cliptrace_core::Area> {
+    win.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| cliptrace_core::Area {
+            x: m.position().x,
+            y: m.position().y,
+            width: m.size().width as i32,
+            height: m.size().height as i32,
+        })
+        .collect()
+}
+
+/// Put the popup where the user left it. Centre it when it has no saved position, or when that
+/// position is no longer reachable, for example after a monitor was unplugged.
+fn place_popup(win: &tauri::WebviewWindow) {
+    let saved = cliptrace_core::Paths::resolve()
+        .ok()
+        .and_then(|paths| load_or_create(&paths).ok())
+        .and_then(|config| config.popup_x.zip(config.popup_y));
+    let width = win.outer_size().map(|s| s.width as i32).unwrap_or(0);
+    match saved {
+        Some((x, y)) if cliptrace_core::is_reachable((x, y), width, &monitor_areas(win)) => {
+            let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+        _ => {
+            let _ = win.center();
+        }
+    }
+}
+
+/// Remember where the popup is, so it reopens there, also after a restart.
+fn save_popup_position(win: &tauri::WebviewWindow) {
+    // Hidden and minimized windows do not report a position worth keeping.
+    if !win.is_visible().unwrap_or(false) || win.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let Ok(position) = win.outer_position() else {
+        return;
+    };
+    let Ok(paths) = cliptrace_core::Paths::resolve() else {
+        return;
+    };
+    let Ok(mut config) = load_or_create(&paths) else {
+        return;
+    };
+    if (config.popup_x, config.popup_y) == (Some(position.x), Some(position.y)) {
+        return;
+    }
+    config.popup_x = Some(position.x);
+    config.popup_y = Some(position.y);
+    if let Err(err) = cliptrace_core::save(&paths, &config) {
+        eprintln!("popup position not saved: {err}");
     }
 }
 
@@ -697,8 +757,27 @@ fn set_popup_mode(app: AppHandle, compact: bool, state: tauri::State<AppState>) 
         .ignore_blur_until
         .store(unix_ms() as u64 + 800, Ordering::SeqCst);
     let (width, height) = if compact { (380.0, 440.0) } else { (880.0, 580.0) };
+    let before = win.outer_position().ok().zip(win.outer_size().ok());
     let _ = win.set_size(tauri::LogicalSize::new(width, height));
-    let _ = win.center();
+    // Keep the top-left corner where the user put it, nudged back if the new size hangs off.
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let new_size = ((width * scale).round() as i32, (height * scale).round() as i32);
+    let target = before.and_then(|(pos, size)| {
+        cliptrace_core::fit_after_resize(
+            (pos.x, pos.y),
+            (size.width as i32, size.height as i32),
+            new_size,
+            &monitor_areas(&win),
+        )
+    });
+    match target {
+        Some((x, y)) => {
+            let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+        None => {
+            let _ = win.center();
+        }
+    }
 }
 
 #[tauri::command]

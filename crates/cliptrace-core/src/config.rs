@@ -47,6 +47,11 @@ pub struct Config {
     /// and so hid the screen from them; that key is now ignored.
     #[serde(default)]
     pub welcome_seen: bool,
+    /// Where the popup was last left, as physical pixels. Absent until it has been shown once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub popup_x: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub popup_y: Option<i32>,
 }
 
 fn default_secret_ttl_hours() -> u32 {
@@ -73,6 +78,8 @@ impl Default for Config {
             autostart_initialized: false,
             autostart_notice_pending: false,
             welcome_seen: false,
+            popup_x: None,
+            popup_y: None,
         }
     }
 }

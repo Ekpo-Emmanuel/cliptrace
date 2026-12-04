@@ -474,7 +474,7 @@ All commands are registered in `invoke_handler`. They return `Result<T, String>`
 | `clip_text` | `id` | `String` | Full plain text for the preview. **Errors for secrets** (`IsSecret`). |
 | `copy_clip` | `id` | none | Reads the real content (decrypts secrets), sets `skip_clipboard`, writes `CF_UNICODETEXT`. Clears the flag if the write fails. |
 | `hide_popup` | none | none | Flushes staged deletes, calls `window.cliptraceOnHide()`, hides the window. |
-| `set_popup_mode` | `compact: bool` | none | Resizes to 380x440 or 880x580, centers, ignores blur for 800 ms. |
+| `set_popup_mode` | `compact: bool` | none | Resizes to 380x440 or 880x580, keeps the top-left corner (nudged to fit the monitor), ignores blur for 800 ms. |
 | `begin_move` | none | none | Ignores blur for 5 s while the user drags the window. |
 | `get_settings` | none | `SettingsDto` | Reads `config.toml` plus live state (`paused`, `keyword_only`, autostart from the registry). |
 | `update_settings` | `patch: SettingsPatch` | `SettingsDto` | Validates and saves: `retention_days` 1 to 3650; `secret_ttl_hours` 1 to 720 or `u32::MAX` ("never"); `blocklist` trimmed, lower-cased, unique, names up to 128 characters, at most 100 entries; `autostart` writes or deletes the HKCU Run value; `paused` updates the flag, the tray label and emits `status-changed`; `welcomed` sets `welcome_seen`. |
@@ -531,7 +531,7 @@ Every `unsafe` block is small and commented with why it is sound. `ListenerState
 
 A borderless always-on-top window that hides when you click elsewhere is easy to get wrong. The rules are:
 
-1. `show_popup` sets `focus_armed = false` and `ignore_blur_until = now + 800 ms`, then calls `AllowSetForegroundWindow(ASFW_ANY)`, centers, shows and focuses the window, and injects `cliptraceOnOpen`.
+1. `show_popup` sets `focus_armed = false` and `ignore_blur_until = now + 800 ms`, then calls `AllowSetForegroundWindow(ASFW_ANY)`, places a hidden window at its saved position (`popup_x`, `popup_y` in `config.toml`, saved on hide; centered if there is none or it is off-screen), shows and focuses it, and injects `cliptraceOnOpen`.
 2. A `Focused(true)` window event sets `focus_armed = true`. `ensure_popup_focus` also arms it if the window reports focus after a retry, because the very first open can miss the focus event while the webview is still starting.
 3. A `Focused(false)` event hides the popup only if `focus_armed` is true **and** the current time is past `ignore_blur_until`. Moves and resizes extend `ignore_blur_until`.
 4. Hiding always flushes staged deletes first.
@@ -884,7 +884,7 @@ sequenceDiagram
 
 1. **User action:** presses `Ctrl+Alt+V`.
 2. **Backend:** the hotkey thread receives `WM_HOTKEY` and asks the main thread to run `show_popup`.
-3. **Window:** `show_popup` resets the focus gates, calls `AllowSetForegroundWindow`, centers, shows and focuses the window.
+3. **Window:** `show_popup` resets the focus gates, calls `AllowSetForegroundWindow`, places, shows and focuses the window.
 4. **Data:** the cached recent cards, `paused` and `keyword_only` are serialized and injected by `eval("window.cliptraceOnOpen({...})")`.
 5. **UI update:** `resetForOpen` clears query, tab and checks, paints the cached cards at once and focuses the search box; then `load(true)` refreshes from the database.
 
@@ -900,7 +900,7 @@ sequenceDiagram
   Hot->>Main: run_on_main_thread(show_popup)
   Main->>Main: focus_armed=false, ignore blur 800 ms
   Main->>Web: eval cliptraceOnOpen({cards, paused, keyword_only})
-  Main->>Web: center, show, set_focus
+  Main->>Web: place, show, set_focus
   Web->>Web: resetForOpen: paint cached cards, focus search box
   Web->>Main: invoke browse_clips("", "recent", 0)
   Main->>Store: list_cards(0, 50)
