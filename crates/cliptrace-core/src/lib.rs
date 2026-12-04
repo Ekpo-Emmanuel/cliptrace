@@ -3,6 +3,7 @@ pub mod capture;
 pub mod config;
 pub mod hybrid;
 pub mod kinds;
+pub mod placement;
 pub mod rrf;
 pub mod search;
 pub mod secrets;
@@ -24,6 +25,7 @@ pub use embed::{
     BGE_QUERY_PREFIX, EmbedError, EmbedTestReport, EmbedWorker, Embedder, backfill_batch_size,
     backfill_sleep, run_embed_test, warn_once,
 };
+pub use placement::{Area, fit_after_resize, is_reachable};
 pub use rrf::{RRF_K, rank_index, reciprocal_rank_fusion};
 pub use secrets::{
     SecretKind, detect, detect_span, mask_secret, redact_secrets, secret_hint, secret_search_text,
